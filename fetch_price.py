@@ -1,6 +1,6 @@
 import requests
 import json
-import yfinance as yf
+import time
 from datetime import datetime, timezone, timedelta
 
 WIB = timezone(timedelta(hours=7))
@@ -11,49 +11,85 @@ from config import (
 )
 
 TROY_OZ_TO_GRAM    = 31.1035
-FUTURES_SPOT_DIFF  = 33.0  # Koreksi selisih Futures vs Spot 17 jadi 33 artinya dikurangi $33
 JAM_ACUAN          = 4     # Jam acuan baseline (WIB)
 MENIT_ACUAN        = 15    # Menit acuan baseline
 JAM_GANTI_ACUAN    = 8     # Acuan berganti tanggal saat melewati jam ini
 MENIT_GANTI_ACUAN  = 55    # Menit ganti acuan
 
+# ─── SUMBER DATA: xaus.com (gratis, tanpa API key) ─────────────
+XAUS_SPOT_URL            = "https://xaus.com/api/v1/spot"
+XAUS_INTRADAY_URL        = "https://xaus.com/api/v1/intraday"
+TOLERANSI_BASELINE_MENIT = 30    # titik baseline lebih jauh dari ini = ada gap data (hanya peringatan)
+MAKS_UMUR_STALE_DETIK    = 900   # harga stale lebih tua dari 15 menit tidak dipakai
+
+
+def _get_json(url: str, params: dict, percobaan: int = 3):
+    """
+    GET JSON dengan retry.
+    Jawaban 429 dari xaus.com datang tanpa body: tunggu 60 detik sekali,
+    kalau masih 429 menyerah (supaya tidak melewati timeout workflow).
+    """
+    sudah_429 = False
+    for i in range(percobaan):
+        try:
+            res = requests.get(url, params=params, timeout=15)
+            if res.status_code == 429:
+                if sudah_429:
+                    print(f"[fetch] {url} masih kena rate limit (429), menyerah")
+                    return None
+                sudah_429 = True
+                print(f"[fetch] {url} kena rate limit (429), tunggu 60 detik...")
+                time.sleep(60)
+                continue
+            res.raise_for_status()
+            return res.json()
+        except Exception as e:
+            print(f"[fetch] Percobaan {i+1} gagal ({url}): {e}")
+            time.sleep(5)
+    return None
+
 
 def fetch_xauusd() -> tuple[float, float]:
     """
-    Ambil harga XAUUSD realtime dari Yahoo Finance (GC=F = Gold Futures).
-    Dikurangi FUTURES_SPOT_DIFF untuk mendekati harga spot TradingView.
+    Ambil harga XAU/USD spot dari xaus.com (tanpa API key).
 
-    Logika acuan:
-    - Jam 08:00 - 23:59 WIB → acuan HARI INI jam 04:00
-    - Jam 00:00 - 07:59 WIB → acuan KEMARIN jam 04:00
+    Harga sekarang : /api/v1/spot -> spot_usd_oz (harga spot asli, bukan futures)
+    Baseline       : /api/v1/intraday (rekaman tiap 5 menit, maks 48 jam ke belakang)
+                     titik terdekat ke JAM_ACUAN:MENIT_ACUAN WIB.
 
-    Contoh:
-    - 17 Jul 07:21 → acuan 16 Jul 04:00
-    - 17 Jul 11:00 → acuan 17 Jul 04:00
-    - 18 Jul 03:00 → acuan 17 Jul 04:00
-    - 18 Jul 09:00 → acuan 18 Jul 04:00
+    Logika tanggal baseline:
+    - Sudah lewat JAM_GANTI_ACUAN:MENIT_GANTI_ACUAN WIB -> baseline HARI INI
+    - Belum lewat                                        -> baseline KEMARIN
 
-    Baseline berlaku selama ~28 jam (04:00 hari ini s/d 08:00 keesokan harinya).
+    Contoh (JAM_ACUAN 04:15, ganti 08:55):
+    - 17 Jul 07:21 -> baseline 16 Jul 04:15
+    - 17 Jul 11:00 -> baseline 17 Jul 04:15
+    - 18 Jul 03:00 -> baseline 17 Jul 04:15
+    - 18 Jul 09:00 -> baseline 18 Jul 04:15
 
-    Fallback berlapis jika candle jam acuan tidak ditemukan:
-    1. Cari candle jam JAM_ACUAN WIB manapun yang paling baru (5 hari ke belakang)
-    2. Pakai candle paling awal yang tersedia di histori
+    Jika gagal total: return (0.0, 0.0) sehingga main.py skip cycle ini
+    dan data.json tetap berisi data terakhir yang valid.
 
     Returns: (harga_sekarang, harga_acuan)
     """
     try:
-        ticker = yf.Ticker("GC=F")
-        info   = ticker.fast_info
-        price  = float(info["last_price"]) - FUTURES_SPOT_DIFF
+        # ── Harga sekarang ────────────────────────────────────
+        spot = _get_json(XAUS_SPOT_URL, {"compact": "1"})
+        if not spot:
+            raise Exception("spot tidak bisa diambil dari xaus.com")
 
-        hist = ticker.history(period="5d", interval="5m")
-        hist.index = hist.index.tz_convert(WIB)
+        state  = spot.get("data_state") or {}
+        status = state.get("status")
+        if status == "unavailable":
+            raise Exception("xaus.com: harga tidak tersedia (unavailable)")
+        if status == "stale" and (state.get("age_seconds") or 0) > MAKS_UMUR_STALE_DETIK:
+            raise Exception(f"xaus.com: harga stale, umur {state.get('age_seconds')} detik")
 
+        price = float(spot["spot_usd_oz"])
+
+        # ── Tanggal baseline ──────────────────────────────────
         now_wib = datetime.now(WIB)
 
-        # Tentukan tanggal acuan:
-        # Sudah lewat JAM_GANTI_ACUAN:MENIT_GANTI_ACUAN → pakai hari ini
-        # Belum lewat → pakai kemarin
         waktu_ganti_menit    = JAM_GANTI_ACUAN * 60 + MENIT_GANTI_ACUAN
         waktu_sekarang_menit = now_wib.hour * 60 + now_wib.minute
 
@@ -62,42 +98,35 @@ def fetch_xauusd() -> tuple[float, float]:
         else:
             tanggal_acuan = (now_wib - timedelta(days=1)).date()
 
-        # Cari candle jam JAM_ACUAN:MENIT_ACUAN WIB di tanggal acuan
-        target = hist[
-            (hist.index.date == tanggal_acuan) &
-            (hist.index.hour == JAM_ACUAN) &
-            (hist.index.minute >= MENIT_ACUAN) &
-            (hist.index.minute < MENIT_ACUAN + 5)
-        ]
+        target_dt = datetime(tanggal_acuan.year, tanggal_acuan.month, tanggal_acuan.day,
+                             JAM_ACUAN, MENIT_ACUAN, tzinfo=WIB)
+        target_ts = target_dt.timestamp()
 
-        if not target.empty:
-            prev_close = float(target["Close"].iloc[0]) - FUTURES_SPOT_DIFF
+        # ── Harga baseline: titik rekaman terdekat ────────────
+        intraday = _get_json(XAUS_INTRADAY_URL, {"symbol": "xau", "hours": 48})
+        points   = (intraday or {}).get("points") or []
+
+        if points:
+            terdekat       = min(points, key=lambda p: abs(p["t"] - target_ts))
+            prev_close     = float(terdekat["p"])
+            selisih_menit  = abs(terdekat["t"] - target_ts) / 60
+            waktu_baseline = datetime.fromtimestamp(terdekat["t"], WIB).strftime("%Y-%m-%d %H:%M")
+            ket_baseline   = (f"{waktu_baseline} WIB (target {tanggal_acuan} "
+                              f"{JAM_ACUAN:02d}:{MENIT_ACUAN:02d}, selisih {selisih_menit:.0f} menit)")
+            if selisih_menit > TOLERANSI_BASELINE_MENIT:
+                print(f"[fetch] PERINGATAN: titik baseline terdekat berjarak {selisih_menit:.0f} menit dari target (ada gap data)")
         else:
-            # Fallback 1: cari candle jam acuan manapun yang paling baru (5 hari ke belakang)
-            candidates = hist[hist.index.hour == JAM_ACUAN]
-            if not candidates.empty:
-                prev_close = float(candidates["Close"].iloc[-1]) - FUTURES_SPOT_DIFF
-            else:
-                # Fallback 2: pakai candle paling awal yang tersedia di histori
-                prev_close = float(hist["Close"].iloc[0]) - FUTURES_SPOT_DIFF
+            prev_close     = price
+            ket_baseline   = "TIDAK ADA DATA, baseline = harga sekarang (change = 0)"
+            print("[fetch] PERINGATAN: data intraday kosong, baseline = harga sekarang")
 
-        print(f"[fetch] XAUUSD       : ${price:,.2f}")
-        print(f"[fetch] Baseline dari : {tanggal_acuan} jam {JAM_ACUAN:02d}:{MENIT_ACUAN:02d} WIB")
+        print(f"[fetch] XAUUSD       : ${price:,.2f} (status {status})")
+        print(f"[fetch] Baseline dari : {ket_baseline}")
         print(f"[fetch] Harga baseline: ${prev_close:,.2f}")
         return price, prev_close
     except Exception as e:
         print(f"[fetch] ERROR ambil XAUUSD: {e}")
-        # Fallback ke history jika fast_info gagal
-        try:
-            ticker     = yf.Ticker("GC=F")
-            hist       = ticker.history(period="2d", interval="1d")
-            price      = float(hist["Close"].iloc[-1])     - FUTURES_SPOT_DIFF
-            prev_close = float(hist["Close"].iloc[-2])     - FUTURES_SPOT_DIFF
-            print(f"[fetch] FALLBACK history XAUUSD: ${price:,.2f}")
-            return price, prev_close
-        except Exception as e2:
-            print(f"[fetch] ERROR fallback history: {e2}")
-            return 0.0, 0.0
+        return 0.0, 0.0
 
 
 def fetch_usd_idr() -> float:
