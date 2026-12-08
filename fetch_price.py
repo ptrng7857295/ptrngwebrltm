@@ -12,7 +12,7 @@ from config import (
 
 TROY_OZ_TO_GRAM    = 31.1035
 JAM_ACUAN          = 4     # Jam acuan baseline (WIB)
-MENIT_ACUAN        = 45    # Menit acuan baseline
+MENIT_ACUAN        = 10    # Menit acuan baseline
 JAM_GANTI_ACUAN    = 8     # Acuan berganti tanggal saat melewati jam ini
 MENIT_GANTI_ACUAN  = 55    # Menit ganti acuan
 
