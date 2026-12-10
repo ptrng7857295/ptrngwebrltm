@@ -14,7 +14,7 @@ TROY_OZ_TO_GRAM    = 31.1035
 JAM_ACUAN          = 5     # Jam acuan baseline (WIB)
 MENIT_ACUAN        = 10    # Menit acuan baseline
 JAM_GANTI_ACUAN    = 8     # Acuan berganti tanggal saat melewati jam ini
-MENIT_GANTI_ACUAN  = 30    # Menit ganti acuan
+MENIT_GANTI_ACUAN  = 50    # Menit ganti acuan
 
 # ─── SUMBER DATA: xaus.com (gratis, tanpa API key) ─────────────
 XAUS_SPOT_URL            = "https://xaus.com/api/v1/spot"
