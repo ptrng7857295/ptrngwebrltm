@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write   # supaya bisa commit data.json balik ke repo
+      contents: write   # supaya bisa commit data.json & history.json balik ke repo
 
     steps:
 
@@ -28,15 +28,15 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Fetch harga & simpan data.json
+      - name: Fetch harga & simpan data.json + history.json
         env:
           EXCHANGE_API_KEY: ${{ secrets.EXCHANGE_API_KEY }}
         run: python main.py
 
-      - name: Commit data.json
+      - name: Commit data.json & history.json
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data.json
-          git diff --staged --quiet || git commit -m "Update data.json [skip ci]"
+          git add data.json history.json
+          git diff --staged --quiet || git commit -m "Update data.json & history.json [skip ci]"
           git push
