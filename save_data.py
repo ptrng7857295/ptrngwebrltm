@@ -7,7 +7,7 @@ HISTORY_JSON_PATH = "history.json"
 # ─── PENGATURAN HISTORY ────────────────────────────────────
 # Jumlah data terakhir yang disimpan di history.json — UBAH DI SINI.
 # Update tiap 10 menit, jadi 20 data = riwayat sekitar 3 jam 20 menit.
-MAKS_HISTORY = 20
+MAKS_HISTORY = 10000
 
 
 def save_data_json(data: dict) -> None:
