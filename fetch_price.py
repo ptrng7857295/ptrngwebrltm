@@ -11,10 +11,10 @@ from config import (
 )
 
 TROY_OZ_TO_GRAM    = 31.1035
-JAM_ACUAN          = 5     # Jam acuan baseline (WIB)
-MENIT_ACUAN        = 10    # Menit acuan baseline
+JAM_ACUAN          = 4     # Jam acuan baseline (WIB)
+MENIT_ACUAN        = 15    # Menit acuan baseline
 JAM_GANTI_ACUAN    = 8     # Acuan berganti tanggal saat melewati jam ini
-MENIT_GANTI_ACUAN  = 50    # Menit ganti acuan
+MENIT_GANTI_ACUAN  = 55    # Menit ganti acuan
 
 # ─── SUMBER DATA: xaus.com (gratis, tanpa API key) ─────────────
 XAUS_SPOT_URL            = "https://xaus.com/api/v1/spot"
@@ -49,7 +49,7 @@ def _get_json(url: str, params: dict, percobaan: int = 3):
     return None
 
 
-def fetch_xauusd() -> tuple[float, float]:
+def fetch_xauusd() -> tuple[float, float, str]:
     """
     Ambil harga XAU/USD spot dari xaus.com (tanpa API key).
 
@@ -70,7 +70,9 @@ def fetch_xauusd() -> tuple[float, float]:
     Jika gagal total: return (0.0, 0.0) sehingga main.py skip cycle ini
     dan data.json tetap berisi data terakhir yang valid.
 
-    Returns: (harga_sekarang, harga_acuan)
+    Returns: (harga_sekarang, harga_acuan, waktu_acuan_iso)
+    waktu_acuan_iso = jam titik rekaman yang benar-benar dipakai sebagai acuan
+    (format ISO 8601 WIB, mis. 2026-12-07T04:15+07:00), atau "" jika tidak ada.
     """
     try:
         # ── Harga sekarang ────────────────────────────────────
@@ -111,22 +113,24 @@ def fetch_xauusd() -> tuple[float, float]:
             prev_close     = float(terdekat["p"])
             selisih_menit  = abs(terdekat["t"] - target_ts) / 60
             waktu_baseline = datetime.fromtimestamp(terdekat["t"], WIB).strftime("%Y-%m-%d %H:%M")
+            waktu_baseline_iso = datetime.fromtimestamp(terdekat["t"], WIB).isoformat(timespec="minutes")
             ket_baseline   = (f"{waktu_baseline} WIB (target {tanggal_acuan} "
                               f"{JAM_ACUAN:02d}:{MENIT_ACUAN:02d}, selisih {selisih_menit:.0f} menit)")
             if selisih_menit > TOLERANSI_BASELINE_MENIT:
                 print(f"[fetch] PERINGATAN: titik baseline terdekat berjarak {selisih_menit:.0f} menit dari target (ada gap data)")
         else:
             prev_close     = price
+            waktu_baseline_iso = ""
             ket_baseline   = "TIDAK ADA DATA, baseline = harga sekarang (change = 0)"
             print("[fetch] PERINGATAN: data intraday kosong, baseline = harga sekarang")
 
         print(f"[fetch] XAUUSD       : ${price:,.2f} (status {status})")
         print(f"[fetch] Baseline dari : {ket_baseline}")
         print(f"[fetch] Harga baseline: ${prev_close:,.2f}")
-        return price, prev_close
+        return price, prev_close, waktu_baseline_iso
     except Exception as e:
         print(f"[fetch] ERROR ambil XAUUSD: {e}")
-        return 0.0, 0.0
+        return 0.0, 0.0, ""
 
 
 def fetch_usd_idr() -> float:
@@ -157,16 +161,21 @@ def get_price_data() -> dict:
     - change_pct     : perubahan harga (%) vs prev close
     - change_idr     : selisih harga IDR per gram vs kemarin
     - timestamp      : waktu fetch (WIB)
+    - waktu_iso, baseline_oz, baseline_idr_per_gram, baseline_waktu_iso : dipakai history.json
     """
 
-    xauusd_oz, prev_close = fetch_xauusd()
-    usd_idr               = fetch_usd_idr()
+    xauusd_oz, prev_close, baseline_waktu_iso = fetch_xauusd()
+    usd_idr                                   = fetch_usd_idr()
 
     xauusd_gram  = xauusd_oz / TROY_OZ_TO_GRAM if xauusd_oz else 0
     idr_per_gram = xauusd_gram * usd_idr
 
     antam_jual    = idr_per_gram * ANTAM_JUAL_MARKUP
     antam_buyback = idr_per_gram * ANTAM_BUYBACK_MARKUP
+
+    # Harga acuan (baseline) dalam Rupiah per gram, pakai kurs yang sama dengan harga sekarang
+    # sehingga: idr_per_gram - baseline_idr_per_gram = change_idr
+    baseline_idr_per_gram = (prev_close / TROY_OZ_TO_GRAM) * usd_idr if prev_close else 0
 
     # Hitung perubahan vs prev close
     if prev_close and prev_close > 0:
@@ -177,6 +186,8 @@ def get_price_data() -> dict:
         change_pct = 0.0
         change_idr = 0.0
 
+    now_wib = datetime.now(WIB)
+
     data = {
         "xauusd_oz"     : xauusd_oz,
         "xauusd_gram"   : xauusd_gram,
@@ -186,7 +197,12 @@ def get_price_data() -> dict:
         "antam_buyback" : antam_buyback,
         "change_pct"    : change_pct,
         "change_idr"    : change_idr,
-        "timestamp"     : datetime.now(WIB).strftime("%d %b %Y %H:%M WIB")
+        "timestamp"     : now_wib.strftime("%d %b %Y %H:%M WIB"),
+        # ── untuk history.json ───────────────────────────────
+        "waktu_iso"             : now_wib.isoformat(timespec="seconds"),
+        "baseline_oz"           : prev_close,
+        "baseline_idr_per_gram" : baseline_idr_per_gram,
+        "baseline_waktu_iso"    : baseline_waktu_iso,
     }
 
     print(f"\n[fetch] ── RINGKASAN ──────────────────────")
