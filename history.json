@@ -2,6 +2,17 @@
   "maks_data": 10000,
   "data": [
     {
+      "waktu": "2026-12-24T18:25:23+07:00",
+      "xauusd_oz": 3645.11,
+      "usd_idr": 18445,
+      "idr_per_gram": 2161652,
+      "change_idr": 13474,
+      "change_pct": 0.63,
+      "baseline_oz": 3622.39,
+      "baseline_idr_per_gram": 2148178,
+      "baseline_waktu": "2026-12-24T04:15+07:00"
+    },
+    {
       "waktu": "2026-12-24T18:20:28+07:00",
       "xauusd_oz": 3647.16,
       "usd_idr": 18445,
