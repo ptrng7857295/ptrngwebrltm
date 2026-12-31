@@ -1,10 +1,10 @@
 {
-  "xauusd_oz": 3575.57,
-  "idr_per_gram": 2125790,
-  "antam_jual": 2206570,
-  "antam_buyback": 2102407,
-  "change_pct": 1.51,
-  "change_idr": 31558,
+  "xauusd_oz": 3575.0,
+  "idr_per_gram": 2125451,
+  "antam_jual": 2206219,
+  "antam_buyback": 2102071,
+  "change_pct": 1.49,
+  "change_idr": 31219,
   "usd_idr": 18492,
-  "timestamp": "01 Jan 2027 03:35 WIB"
+  "timestamp": "01 Jan 2027 03:40 WIB"
 }
