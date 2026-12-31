@@ -1,10 +1,10 @@
 {
-  "xauusd_oz": 3556.72,
-  "idr_per_gram": 2115554,
-  "antam_jual": 2195945,
-  "antam_buyback": 2092283,
-  "change_pct": 0.97,
-  "change_idr": 20360,
+  "xauusd_oz": 3556.0,
+  "idr_per_gram": 2115126,
+  "antam_jual": 2195501,
+  "antam_buyback": 2091860,
+  "change_pct": 0.95,
+  "change_idr": 19932,
   "usd_idr": 18501,
-  "timestamp": "31 Dec 2026 18:30 WIB"
+  "timestamp": "31 Dec 2026 18:35 WIB"
 }
